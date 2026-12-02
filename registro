@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pase de lista con reconocimiento facial</title>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.js"></script>
+<style>
+  :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#e2e8f0;--mut:#94a3b8;--ok:#22c55e;--warn:#f59e0b;--err:#ef4444;--acc:#3b82f6}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+  header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  header h1{font-size:18px;margin:0;flex:1}
+  .badge{font-size:12px;padding:4px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);color:var(--mut)}
+  .badge.ok{color:var(--ok);border-color:var(--ok)}
+  main{display:grid;grid-template-columns:minmax(320px,1.3fr) minmax(300px,1fr);gap:16px;padding:16px;max-width:1300px;margin:auto}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+  .video-wrap{position:relative;width:100%;aspect-ratio:4/3;background:#000;border-radius:10px;overflow:hidden}
+  video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  #status{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.65);padding:6px 10px;border-radius:8px;font-size:13px;z-index:3}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  button{background:var(--acc);color:#fff;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;font-size:14px}
+  button.sec{background:transparent;border:1px solid var(--line);color:var(--txt)}
+  button.danger{background:var(--err)}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .tabs{display:flex;gap:6px;margin-bottom:12px}
+  .tab{flex:1;background:transparent;border:1px solid var(--line);color:var(--mut)}
+  .tab.active{background:var(--acc);color:#fff;border-color:var(--acc)}
+  input,select{width:100%;padding:9px;border-radius:8px;border:1px solid var(--line);background:#0b1220;color:var(--txt);margin-top:4px}
+  label{font-size:12px;color:var(--mut);display:block;margin-top:10px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:8px}
+  th,td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}
+  th{color:var(--mut);font-weight:500}
+  .panel{display:none}.panel.active{display:block}
+  .person{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+  .person img{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#000}
+  .person .info{flex:1;font-size:13px}.person .info small{color:var(--mut);display:block}
+  .pill{font-size:11px;padding:2px 8px;border-radius:99px}
+  .pill.ok{background:rgba(34,197,94,.15);color:var(--ok)}
+  .pill.warn{background:rgba(245,158,11,.15);color:var(--warn)}
+  .pill.pend{background:rgba(148,163,184,.15);color:var(--mut)}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--ok);color:#042f14;padding:12px 20px;border-radius:10px;font-weight:600;transition:.3s;z-index:10}
+  #toast.show{transform:translateX(-50%) translateY(0)}
+  #toast.err{background:var(--err);color:#fff}
+  .small{font-size:12px;color:var(--mut);margin-top:8px;line-height:1.5}
+  .counter{font-size:28px;font-weight:700}
+</style>
+</head>
+<body>
+<header>
+  <h1>📸 Pase de lista con reconocimiento facial</h1>
+  <span class="badge" id="bModels">Modelos: cargando…</span>
+  <span class="badge" id="bSheet">Google Sheets: sin configurar</span>
+</header>
+
+<main>
+  <section class="card">
+    <div class="video-wrap">
+      <video id="video" autoplay muted playsinline></video>
+      <canvas id="overlay"></canvas>
+      <div id="status">Cámara apagada</div>
+    </div>
+    <div class="row">
+      <button id="btnCam">Iniciar cámara</button>
+      <button id="btnStop" class="sec" disabled>Detener</button>
+    </div>
+    <p class="small">La cámara requiere <b>HTTPS</b> o <b>localhost</b>. Todo el reconocimiento ocurre en tu navegador; las imágenes no se suben a ningún servidor. Solo se envían a Google Sheets el nombre, la hora y el estado de asistencia.</p>
+  </section>
+
+  <section class="card">
+    <div class="tabs">
+      <button class="tab active" data-tab="lista">Lista de hoy</button>
+      <button class="tab" data-tab="registro">Registrar personas</button>
+      <button class="tab" data-tab="config">Configuración</button>
+    </div>
+
+    <!-- LISTA -->
+    <div class="panel active" id="p-lista">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <div><div class="counter"><span id="cPres">0</span> / <span id="cTot">0</span></div><div class="small" style="margin:0">presentes hoy (<span id="fechaHoy"></span>)</div></div>
+        <div class="row" style="margin:0">
+          <button class="sec" id="btnCSV">Descargar CSV</button>
+          <button class="sec" id="btnResend">Reenviar pendientes</button>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Hora</th><th>Nombre</th><th>Estado</th><th>Sheets</th></tr></thead>
+        <tbody id="logBody"></tbody>
+      </table>
+      <p class="small" id="emptyLog">Aún no hay asistencias hoy. Inicia la cámara y pide a cada persona que se coloque frente a ella.</p>
+    </div>
+
+    <!-- REGISTRO -->
+    <div class="panel" id="p-registro">
+      <label>Nombre completo</label><input id="rName" placeholder="Ej. Ana López">
+      <label>ID / Matrícula</label><input id="rId" placeholder="Ej. A001">
+      <label>Grupo (opcional)</label><input id="rGroup" placeholder="Ej. 3°B">
+      <div class="row">
+        <button id="btnCapture">Capturar rostro (5 muestras)</button>
+      </div>
+      <p class="small">Con la cámara encendida, ponte de frente con buena luz y ligeros giros de cabeza durante la captura.</p>
+      <h3 style="font-size:14px;margin:16px 0 0">Personas registradas (<span id="nPeople">0</span>)</h3>
+      <div id="peopleList"></div>
+      <div class="row">
+        <button class="sec" id="btnExport">Exportar personas</button>
+        <button class="sec" id="btnImport">Importar personas</button>
+        <input type="file" id="fileImport" accept=".json" style="display:none">
+      </div>
+    </div>
+
+    <!-- CONFIG -->
+    <div class="panel" id="p-config">
+      <label>URL de la aplicación web de Google Apps Script</label>
+      <input id="cUrl" placeholder="https://script.google.com/macros/s/.../exec">
+      <label>Hora límite de puntualidad (opcional)</label>
+      <input id="cLimit" type="time">
+      <label>Sensibilidad de reconocimiento (distancia máx.; menor = más estricto)</label>
+      <input id="cThr" type="number" step="0.05" min="0.3" max="0.8" value="0.5">
+      <div class="row">
+        <button id="btnSaveCfg">Guardar</button>
+        <button class="sec" id="btnTest">Probar conexión</button>
+        <button class="danger" id="btnClear">Borrar datos locales</button>
+      </div>
+      <p class="small">Si defines hora límite, quien llegue después se marcará como <b>Retardo</b>; si no, como <b>Presente</b>.</p>
+    </div>
+  </section>
+</main>
+<div id="toast"></div>
+
+<script>
+const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model/';
+const $ = id => document.getElementById(id);
+const video = $('video'), overlay = $('overlay');
+
+// ---------- Estado persistente ----------
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){ toast('No se pudo guardar localmente', true); } }
+};
+let people = store.get('af_people', []);
+let log    = store.get('af_log', []);
+let cfg    = Object.assign({url:'', limit:'', thr:0.5}, store.get('af_cfg', {}));
+
+let modelsReady = false, stream = null, running = false, matcher = null, busy = false;
+const streaks = {};
+const CONFIRM_FRAMES = 3;
+
+// ---------- Utilidades ----------
+const pad = n => String(n).padStart(2,'0');
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
+const nowTime = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function toast(msg, err){
+  const t = $('toast'); t.textContent = msg; t.className = 'show' + (err ? ' err' : '');
+  clearTimeout(toast._t); toast._t = setTimeout(()=> t.className = '', 2600);
+}
+function setStatus(s){ $('status').textContent = s; }
+
+// ---------- Modelos ----------
+async function loadModels(){
+  try{
+    await Promise.all([
+      faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+      faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+      faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL)
+    ]);
+    modelsReady = true;
+    $('bModels').textContent = 'Modelos: listos'; $('bModels').classList.add('ok');
+  }catch(e){
+    $('bModels').textContent = 'Modelos: error al cargar';
+    toast('No se pudieron cargar los modelos. Revisa tu conexión.', true);
+  }
+}
+
+// ---------- Cámara ----------
+$('btnCam').onclick = async () => {
+  if(!modelsReady){ toast('Espera a que carguen los modelos', true); return; }
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({video:{width:{ideal:960},height:{ideal:720},facingMode:'user'}, audio:false});
+    video.srcObject = stream;
+    await video.play();
+    running = true;
+    $('btnCam').disabled = true; $('btnStop').disabled = false;
+    setStatus('Buscando rostros…');
+    loop();
+  }catch(e){
+    toast('No se pudo acceder a la cámara: ' + e.message, true);
+  }
+};
+$('btnStop').onclick = stopCam;
+function stopCam(){
+  running = false;
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; }
+  video.srcObject = null;
+  overlay.getContext('2d').clearRect(0,0,overlay.width,overlay.height);
+  $('btnCam').disabled = false; $('btnStop').disabled = true;
+  setStatus('Cámara apagada');
+}
+
+const detOpts = () => new faceapi.TinyFaceDetectorOptions({inputSize:416, scoreThreshold:0.5});
+
+function buildMatcher(){
+  matcher = people.length
+    ? new faceapi.FaceMatcher(people.map(p => new faceapi.LabeledFaceDescriptors(p.id, p.descriptors.map(d => new Float32Array(d)))), Number(cfg.thr)||0.5)
+    : null;
+}
+
+async function loop(){
+  if(!running) return;
+  if(!busy && video.readyState >= 2){
+    busy = true;
+    try{
+      const dets = await faceapi.detectAllFaces(video, detOpts()).withFaceLandmarks().withFaceDescriptors();
+      const size = {width: video.videoWidth, height: video.videoHeight};
+      overlay.width = size.width; overlay.height = size.height;
+      const ctx = overlay.getContext('2d'); ctx.clearRect(0,0,size.width,size.height);
+      const res = faceapi.resizeResults(dets, size);
+      const seen = new Set();
+      res.forEach(d => {
+        const b = d.detection.box;
+        let label = 'Desconocido', color = '#ef4444';
+        if(matcher){
+          const m = matcher.findBestMatch(d.descriptor);
+          if(m.label !== 'unknown'){
+            const p = people.find(x => x.id === m.label);
+            if(p){
+              label = `${p.name} (${Math.round((1-m.distance)*100)}%)`; color = '#22c55e'; seen.add(p.id);
+              streaks[p.id] = (streaks[p.id]||0) + 1;
+              if(streaks[p.id] >= CONFIRM_FRAMES && $('p-lista').classList.contains('active')) markAttendance(p, 1-m.distance);
+            }
+          }
+        }
+        ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.strokeRect(b.x, b.y, b.width, b.height);
+        ctx.font = '600 18px system-ui'; const w = ctx.measureText(label).width + 12;
+        ctx.fillStyle = color; ctx.fillRect(b.x, Math.max(0,b.y-28), w, 26);
+        ctx.fillStyle = '#04111f'; ctx.fillText(label, b.x+6, Math.max(18,b.y-9));
+      });
+      Object.keys(streaks).forEach(k => { if(!seen.has(k)) streaks[k] = 0; });
+      setStatus(res.length ? `${res.length} rostro(s) detectado(s)` : 'Buscando rostros…');
+    }catch(e){ console.error(e); }
+    busy = false;
+  }
+  setTimeout(loop, 120);
+}
+
+// ---------- Asistencia ----------
+function markAttendance(p, conf){
+  const fecha = today();
+  if(log.some(l => l.fecha === fecha && l.id === p.id)) return;
+  const hora = nowTime();
+  let estado = 'Presente';
+  if(cfg.limit && hora.slice(0,5) > cfg.limit) estado = 'Retardo';
+  const entry = {fecha, hora, id:p.id, nombre:p.name, grupo:p.group||'', estado, confianza:Math.round(conf*100), synced:false};
+  log.push(entry); store.set('af_log', log);
+  toast(`✅ ${p.name} — ${estado}`);
+  renderLog();
+  sendToSheet(entry);
+}
+
+async function sendToSheet(entry){
+  if(!cfg.url) return false;
+  try{
+    await fetch(cfg.url, {method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({action:'asistencia', ...entry})});
+    entry.synced = true; store.set('af_log', log); renderLog(); return true;
+  }catch(e){ return false; }
+}
+
+$('btnResend').onclick = async () => {
+  if(!cfg.url){ toast('Configura primero la URL de Google Sheets', true); return; }
+  const pend = log.filter(l => !l.synced);
+  if(!pend.length){ toast('No hay pendientes'); return; }
+  for(const e of pend) await sendToSheet(e);
+  toast('Pendientes reenviados');
+};
+
+function renderLog(){
+  const fecha = today();
+  $('fechaHoy').textContent = fecha;
+  const hoy = log.filter(l => l.fecha === fecha).sort((a,b)=> a.hora < b.hora ? 1 : -1);
+  $('logBody').innerHTML = hoy.map(l =>
+    `<tr><td>${l.hora}</td><td>${esc(l.nombre)}<br><small style="color:var(--mut)">${esc(l.id)} ${esc(l.grupo)}</small></td>
+     <td><span class="pill ${l.estado==='Retardo'?'warn':'ok'}">${l.estado}</span></td>
+     <td><span class="pill ${l.synced?'ok':'pend'}">${l.synced?'Enviado':'Pendiente'}</span></td></tr>`).join('');
+  $('emptyLog').style.display = hoy.length ? 'none' : 'block';
+  $('cPres').textContent = hoy.length; $('cTot').textContent = people.length;
+}
+
+$('btnCSV').onclick = () => {
+  const head = ['Fecha','Hora','ID','Nombre','Grupo','Estado','Confianza'];
+  const q = v => `"${String(v).replace(/"/g,'""')}"`;
+  const rows = log.map(l => [l.fecha,l.hora,l.id,l.nombre,l.grupo,l.estado,l.confianza].map(q).join(','));
+  const blob = new Blob(['\ufeff' + [head.join(','), ...rows].join('\n')], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `asistencia_${today()}.csv`; a.click();
+};
+
+// ---------- Registro de personas ----------
+$('btnCapture').onclick = async () => {
+  const name = $('rName').value.trim(), id = $('rId').value.trim(), group = $('rGroup').value.trim();
+  if(!name || !id){ toast('Nombre e ID son obligatorios', true); return; }
+  if(people.some(p => p.id === id)){ toast('Ya existe una persona con ese ID', true); return; }
+  if(!running){ toast('Primero inicia la cámara', true); return; }
+  $('btnCapture').disabled = true;
+  const samples = []; let photo = '';
+  for(let i=0; i<5; i++){
+    setStatus(`Capturando muestra ${i+1}/5…`);
+    let tries = 0, d = null;
+    while(!d && tries < 15){
+      await new Promise(r => setTimeout(r, 250));
+      const all = await faceapi.detectAllFaces(video, detOpts()).withFaceLandmarks().withFaceDescriptors();
+      if(all.length === 1) d = all[0];
+      tries++;
+    }
+    if(!d){ toast('No se detectó un único rostro. Intenta de nuevo.', true); $('btnCapture').disabled = false; return; }
+    samples.push(Array.from(d.descriptor));
+    if(i === 0){
+      const b = d.detection.box, c = document.createElement('canvas'); c.width = c.height = 80;
+      const s = Math.max(b.width, b.height) * 1.2;
+      c.getContext('2d').drawImage(video, b.x + b.width/2 - s/2, b.y + b.height/2 - s/2, s, s, 0, 0, 80, 80);
+      photo = c.toDataURL('image/jpeg', .7);
+    }
+  }
+  people.push({id, name, group, descriptors:samples, photo});
+  store.set('af_people', people); buildMatcher(); renderPeople(); renderLog();
+  $('rName').value = $('rId').value = $('rGroup').value = '';
+  $('btnCapture').disabled = false;
+  toast(`Registrado: ${name}`);
+  if(cfg.url) fetch(cfg.url, {method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({action:'persona', id, nombre:name, grupo:group})}).catch(()=>{});
+};
+
+function renderPeople(){
+  $('nPeople').textContent = people.length;
+  $('peopleList').innerHTML = people.map(p =>
+    `<div class="person"><img src="${p.photo}" alt=""><div class="info">${esc(p.name)}<small>${esc(p.id)} ${esc(p.group||'')}</small></div>
+     <button class="sec" data-del="${esc(p.id)}">Eliminar</button></div>`).join('') || '<p class="small">Aún no hay personas registradas.</p>';
+  document.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
+    if(!confirm('¿Eliminar a esta persona?')) return;
+    people = people.filter(p => p.id !== b.dataset.del);
+    store.set('af_people', people); buildMatcher(); renderPeople(); renderLog();
+  });
+}
+
+$('btnExport').onclick = () => {
+  const blob = new Blob([JSON.stringify(people)], {type:'application/json'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'personas_registradas.json'; a.click();
+};
+$('btnImport').onclick = () => $('fileImport').click();
+$('fileImport').onchange = async e => {
+  try{
+    const data = JSON.parse(await e.target.files[0].text());
+    if(!Array.isArray(data)) throw 0;
+    data.forEach(p => { if(p.id && p.descriptors && !people.some(x => x.id === p.id)) people.push(p); });
+    store.set('af_people', people); buildMatcher(); renderPeople(); renderLog(); toast('Personas importadas');
+  }catch(err){ toast('Archivo no válido', true); }
+};
+
+// ---------- Configuración ----------
+function renderCfg(){
+  $('cUrl').value = cfg.url; $('cLimit').value = cfg.limit; $('cThr').value = cfg.thr;
+  const ok = !!cfg.url;
+  $('bSheet').textContent = ok ? 'Google Sheets: configurado' : 'Google Sheets: sin configurar';
+  $('bSheet').classList.toggle('ok', ok);
+}
+$('btnSaveCfg').onclick = () => {
+  cfg = {url:$('cUrl').value.trim(), limit:$('cLimit').value, thr:Number($('cThr').value)||0.5};
+  store.set('af_cfg', cfg); buildMatcher(); renderCfg(); toast('Configuración guardada');
+};
+$('btnTest').onclick = async () => {
+  const url = $('cUrl').value.trim();
+  if(!url){ toast('Escribe la URL primero', true); return; }
+  try{
+    await fetch(url, {method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify({action:'ping'})});
+    toast('Solicitud enviada. Revisa que aparezca la hoja "Asistencia" en tu Google Sheets.');
+  }catch(e){ toast('Error de red al contactar el script', true); }
+};
+$('btnClear').onclick = () => {
+  if(!confirm('Esto borrará personas registradas, historial local y configuración de este navegador. ¿Continuar?')) return;
+  ['af_people','af_log','af_cfg'].forEach(k => localStorage.removeItem(k));
+  location.reload();
+};
+
+// ---------- Pestañas ----------
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(x => x.classList.remove('active'));
+  t.classList.add('active'); $('p-' + t.dataset.tab).classList.add('active');
+});
+
+// ---------- Inicio ----------
+renderCfg(); renderPeople(); renderLog(); loadModels().then(buildMatcher);
+</script>
+</body>
+</html>
